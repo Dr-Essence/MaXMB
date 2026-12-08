@@ -321,9 +321,19 @@ fn shell_open(target: &Path, cwd: Option<&Path>, args: &[String]) -> LaunchResul
     }
 }
 
+/// Android: an app (android-app://<package>), an address, or a file, opened by
+/// Android itself (the app that handles it).
+#[cfg(target_os = "android")]
+fn shell_open(target: &Path, _cwd: Option<&Path>, _args: &[String]) -> LaunchResult {
+    match crate::android::open(&target.to_string_lossy()) {
+        Ok(()) => LaunchResult { ok: true, pid: None, message: "opened".into() },
+        Err(e) => fail(&format!("Failed to open: {e}")),
+    }
+}
+
 /// Non-Windows fallback. `.exe`/`.lnk` are Windows concepts; `.desktop`
 /// files and URLs can still be opened with the desktop's default handler.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 fn shell_open(target: &Path, cwd: Option<&Path>, _args: &[String]) -> LaunchResult {
     let mut cmd = Command::new("xdg-open");
     cmd.arg(target.as_os_str());

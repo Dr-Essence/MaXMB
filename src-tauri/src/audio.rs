@@ -380,6 +380,10 @@ pub fn ffmpeg_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 /// Look for ffmpeg bundled with the app first, then on PATH.
+/// (Android: no programs to run; the webview plays and decodes the media itself)
+#[cfg(target_os = "android")]
+fn find_ffmpeg(_app: &tauri::AppHandle) -> Option<PathBuf> { None }
+#[cfg(not(target_os = "android"))]
 fn find_ffmpeg(app: &tauri::AppHandle) -> Option<PathBuf> {
     use tauri::Manager;
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };

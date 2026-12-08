@@ -2,7 +2,7 @@
 // is chosen). Routes keyboard / mouse / gamepad input to the XMB, and keeps the
 // top-right info box in sync with the signed-in PSN account.
 
-import { call, Input, listen, assetUrl, bumpAsset, logLine } from "./api.js";
+import { call, Input, listen, assetUrl, bumpAsset, logLine, IS_ANDROID } from "./api.js";
 import { Keybinds } from "./keybinds.js";
 import { AudioManager } from "./audio.js";
 import { WaveBackground } from "./wave.js";
@@ -195,6 +195,8 @@ hideCursor(); // start hidden until the mouse moves
 // screen (held there by the backend) and the mouse does nothing.
 const cursorLocked = () => document.body.classList.contains("cursor-locked");
 function setCursorLock(on) {
+  // (Android: touch is the pointer there, never held back)
+  if (IS_ANDROID) on = false;
   document.body.classList.toggle("cursor-locked", !!on);
   call("cursor_lock", { lock: !!on }).catch(() => {});
 }
@@ -388,6 +390,18 @@ window.addEventListener("contextmenu", (e) => {
   if (!xmb.overlay && !document.body.classList.contains("menu-open") && xmb.selectAt && xmb.selectAt(e.target)) {}
   dispatch("options");
 });
+
+// Android: the system's Back (the gesture, the button, a TV remote's Back) is
+// ○ Circle (MainActivity.kt); touch needs no cursor, and the page never scrolls
+// or zooms under a finger (styles.css body.android)
+if (IS_ANDROID) {
+  document.body.classList.add("android");
+  window.__androidBack = () => {
+    if (Keybinds.capture) return;
+    window.__inputRepeat = false;
+    dispatch("back");
+  };
+}
 
 // item 2: help the webview see the controller. Some WebView2 builds only
 // enumerate a pad after a gamepadconnected event or a focus change, so listen

@@ -3,7 +3,7 @@ import { CONSOLES, FPS_CAPS, ICON_STYLES, __set_PLAYER_OWN, RESOLUTIONS, SQUARE_
 import { FIT_MODES } from "./fit.js";
 import { ACTIONS as KEY_ACTIONS, Keybinds, codeToVk, keyLabel } from "./keybinds.js";
 import { VIRTUAL_KB, holdAccel, parseColor } from "./ui.js";
-import { call, cmpNatural, noExt, stillUrl } from "./api.js";
+import { IS_ANDROID, call, cmpNatural, noExt, stillUrl } from "./api.js";
 import { clearShades } from "./iconshade.js";
 import { forgetWaveCache, moveWaveCache } from "./ps3wave/wavecache.js";
 import { glassLayer } from "./glasslayer.js";
@@ -14,6 +14,9 @@ const THEME_COLOR_CTLS = ["bgcolor", "wavecolor", "dotcolor", "foldercolor"];
 // All (the Web browser too), Off. (The older "Remove Menu Blur: On" is Off.)
 const MENU_BLUR = [["original", "Original"], ["all", "All"], ["off", "Off"]];
 const menuBlurOf = (b) => (["original", "all", "off"].includes(b?.menuBlur) ? b.menuBlur : b?.noMenuBlur ? "off" : "original");
+
+// Game Settings > Android Apps (settings.androidApps, read by android.rs)
+const ANDROID_APPS = [["games", "Games Only"], ["all", "All Apps"], ["off", "Off"]];
 
 export const SettingsMethods = {
   _settingsItems() {
@@ -137,6 +140,9 @@ export const SettingsMethods = {
           childrenFn: this._gameSettingsList },
         { kind: "drill", title: "Game Recognition", icon: SI, sub: "Choose where to find games.",
           childrenFn: this._gameRecognitionItems },
+        // (Android: the installed apps in the Game column, android.rs sync_apps)
+        ...(IS_ANDROID ? [{ kind: "setting", ctl: "androidapps", title: "Android Apps", icon: SI,
+          sub: "Choose which installed apps show in the Game column: the apps Android lists as games, every app, or none." }] : []),
         { kind: "action", act: "art_steam", title: "Steam Game Art Scraping", icon: SI },
         { kind: "drill", title: "Game Art Databases", icon: SI, childrenFn: this._scrapeItems,
           sub: "Enter the keys to access the game art in SteamGridDB, TheGamesDB or RAWG." },
@@ -336,6 +342,7 @@ export const SettingsMethods = {
     }
   },
   _ctlValue(ctl) {
+    if (ctl === "androidapps") return (ANDROID_APPS.find((m) => m[0] === (this.settings?.androidApps || "games")) || ANDROID_APPS[0])[1];
     if (ctl && ctl.startsWith("gm:")) return this._gmValue(ctl);
     if (ctl && ctl.startsWith("gmf:")) return this._gmfValue(ctl);
     if (ctl && ctl.startsWith("secft:")) return this._secftValue(ctl);
@@ -426,6 +433,10 @@ export const SettingsMethods = {
   },
   _toggleSetting(it) {
     const u = this.user, s = this.settings;
+    if (it.ctl === "androidapps") {
+      const i = ANDROID_APPS.findIndex((m) => m[0] === (s.androidApps || "games"));
+      this._setAndroidApps(ANDROID_APPS[(i + 1) % ANDROID_APPS.length][0]); return;
+    }
     if (it.ctl && it.ctl.startsWith("wp:")) { this._adjustWaveParam(it, 1); return; }
     if (it.ctl && it.ctl.startsWith("gm:")) { this._gmEdit(it.ctl); return; }
     if (it.ctl && it.ctl.startsWith("gmf:")) { this._gmfAdjust(it.ctl, 1); return; }
@@ -607,10 +618,17 @@ export const SettingsMethods = {
     return null;
   },
   // option lists: { items: [{ label, apply, always? }], cur }
+  // Android Apps: saved, then the Game column made again with the apps now wanted
+  _setAndroidApps(v) {
+    this.settings.androidApps = v;
+    this._persistSettings().then(() => this._refreshGameColumn && this._refreshGameColumn());
+    this._layoutItems(this.root.clientWidth, this.root.clientHeight);
+  },
   _settingChoices(it) {
     const ctl = it.ctl || "", u = this.user, s = this.settings, b = s?.behavior || {}, t = u?.theme || {};
     const cur = this._ctlValue(ctl);
     const list = (pairs, now, set) => ({ items: pairs.map(([id, label]) => ({ label, apply: () => set(id) })), cur: pairs.findIndex((p) => p[0] === now) });
+    if (ctl === "androidapps") return list(ANDROID_APPS, s.androidApps || "games", (v) => this._setAndroidApps(v));
     // the colour settings: the named colours, the last custom colour, the colour wheel
     if (["bgcolor", "iconcolor", "wavecolor", "dotcolor", "chromakey", "textcolor", "clockcolor", "clockiconcolor", "foldercolor"].includes(ctl)) {
       const isKey = ctl === "chromakey", prop = this._themeColorProp(ctl), saved = this._savedCustom(ctl);

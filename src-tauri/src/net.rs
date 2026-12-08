@@ -7,10 +7,13 @@
 //! keys and tokens (Steam Web API key, RetroAchievements key, store tokens).
 //! Only https addresses are allowed.
 
+#[cfg(not(target_os = "android"))]
 use std::io::Write;
 use std::path::Path;
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 
+#[cfg(not(target_os = "android"))]
 fn curl() -> Command {
     let mut c = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     #[cfg(windows)]
@@ -24,6 +27,7 @@ fn curl() -> Command {
 }
 
 /// A value inside a curl config line: in quotes, with \ and " escaped and no line breaks.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn q(s: &str) -> String {
     let s: String = s.chars().filter(|c| *c != '\n' && *c != '\r').collect();
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -68,6 +72,44 @@ static COMMUNITY_REST: std::sync::Mutex<Option<(std::time::Instant, std::time::D
 static COMMUNITY_PACE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 /// Whether Steam's community pages are being left alone now (they refused, 429).
 pub fn community_resting() -> bool { COMMUNITY_REST.lock().unwrap_or_else(|e| e.into_inner()).map(|(t, p)| t.elapsed() < p).unwrap_or(false) }
+/// Android has no curl: the requests are made in the app itself (ureq, https only).
+#[cfg(target_os = "android")]
+pub(crate) mod native {
+    use std::io::Read;
+    use std::time::Duration;
+    fn agent(secs: u32) -> ureq::Agent {
+        ureq::AgentBuilder::new().timeout(Duration::from_secs(secs.max(3) as u64)).user_agent("MaXMB/2.0").redirects(8).build()
+    }
+    /// One request: (status, the answer's headers (names in lower case), the answer), at most `max` bytes of it.
+    pub fn http(method: &str, url: &str, headers: &[String], body: Option<&[u8]>, secs: u32, max: u64) -> Option<(u16, Vec<(String, String)>, Vec<u8>)> {
+        if !url.starts_with("https://") { return None; }
+        let mut req = agent(secs).request(method, url);
+        for h in headers { if let Some((k, v)) = h.split_once(':') { req = req.set(k.trim(), v.trim()); } }
+        let resp = match body { Some(b) => req.send_bytes(b), None => req.call() };
+        let resp = match resp { Ok(r) => r, Err(ureq::Error::Status(_, r)) => r, Err(_) => return None };
+        let status = resp.status();
+        let head: Vec<(String, String)> = resp.headers_names().into_iter()
+            .filter_map(|n| { let v = resp.header(&n)?.to_string(); Some((n.to_lowercase(), v)) }).collect();
+        let mut out = Vec::new();
+        resp.into_reader().take(max).read_to_end(&mut out).ok()?;
+        Some((status, head, out))
+    }
+    /// A file saved to `to` (through a ".part" copy); false when it couldn't be.
+    pub fn download(url: &str, to: &std::path::Path, headers: &[String], secs: u32, max: u64) -> bool {
+        let Some((status, _, body)) = http("GET", url, headers, None, secs, max + 1) else { return false };
+        if !(200..300).contains(&status) || body.is_empty() || body.len() as u64 > max { return false; }
+        let part = to.with_extension("part");
+        if std::fs::write(&part, &body).is_err() { let _ = std::fs::remove_file(&part); return false; }
+        std::fs::rename(&part, to).is_ok()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn request_now(method: &str, url: &str, headers: &[String], body: Option<&str>, secs: u32) -> Option<Resp> {
+    let (status, _, body) = native::http(method, url, headers, body.map(|b| b.as_bytes()), secs, 64_000_000)?;
+    Some(Resp { status, body })
+}
+#[cfg(not(target_os = "android"))]
 fn request_now(method: &str, url: &str, headers: &[String], body: Option<&str>, secs: u32) -> Option<Resp> {
     let mut cfg = format!("url = {}\nrequest = {}\nmax-time = {}\nwrite-out = \"\\n%{{http_code}}\"\n", q(url), q(method), secs.max(3));
     for h in headers { cfg.push_str(&format!("header = {}\n", q(h))); }
@@ -86,6 +128,12 @@ fn request_now(method: &str, url: &str, headers: &[String], body: Option<&str>, 
 /// One request whose answer's headers are wanted too (how old a store's answer is: Age, Date,
 /// Cache-Control...): curl writes them before the answer (dump-header), the last block of
 /// them (after any redirect) being the answer's. Their names in lower case.
+#[cfg(target_os = "android")]
+pub fn request_with_headers(method: &str, url: &str, headers: &[String], secs: u32) -> Option<(Resp, Vec<(String, String)>)> {
+    let (status, head, body) = native::http(method, url, headers, None, secs, 64_000_000)?;
+    Some((Resp { status, body }, head))
+}
+#[cfg(not(target_os = "android"))]
 pub fn request_with_headers(method: &str, url: &str, headers: &[String], secs: u32) -> Option<(Resp, Vec<(String, String)>)> {
     if !url.starts_with("https://") { return None; }
     let mut cfg = format!("url = {}\nrequest = {}\nmax-time = {}\ndump-header = \"-\"\nwrite-out = \"\\n%{{http_code}}\"\n", q(url), q(method), secs.max(3));
@@ -100,6 +148,7 @@ pub fn request_with_headers(method: &str, url: &str, headers: &[String], secs: u
     let (head, body) = split_headers(&all);
     Some((Resp { status, body }, head))
 }
+#[cfg_attr(target_os = "android", allow(dead_code))]
 /// The headers' blocks at the start of what curl wrote (one per answer: a redirect's, then the
 /// last one), and what follows them: the last block's headers, and the answer.
 fn split_headers(all: &[u8]) -> (Vec<(String, String)>, Vec<u8>) {
@@ -126,6 +175,11 @@ pub fn post_json(url: &str, headers: &[String], body: &str) -> Option<serde_json
 }
 
 /// A picture saved to `to` (its folder must exist); false when it couldn't be.
+#[cfg(target_os = "android")]
+pub fn download(url: &str, to: &Path) -> bool {
+    url.starts_with("https://") && native::download(url, to, &[], 40, 8_000_000) && to.is_file()
+}
+#[cfg(not(target_os = "android"))]
 pub fn download(url: &str, to: &Path) -> bool {
     if !url.starts_with("https://") { return false; }
     let part = to.with_extension("part");

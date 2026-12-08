@@ -106,6 +106,10 @@ pub fn close_window(app: &AppHandle) {
     READY.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window(LABEL) { let _ = w.destroy(); }
 }
+/// (Android: one screen only, nothing can be drawn over another app: no pop-up window)
+#[cfg(mobile)]
+fn window(_app: &AppHandle) -> Option<tauri::WebviewWindow> { None }
+#[cfg(desktop)]
 fn window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     LISTENING.call_once(|| {
         use tauri::Listener;

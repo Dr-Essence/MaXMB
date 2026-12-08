@@ -663,3 +663,19 @@ html:has(body.intro-run), body.intro-run { background: #000; }
 /* the first menu is made during the black screen, and shows once the intro is over */
 body.intro-hold #xmb { opacity: 0 !important; pointer-events: none !important; }
 
+
+/* Android (main.js adds body.android): a finger drags the XMB (main.js), so the
+   page itself never scrolls, zooms or selects text under it, and a tap shows no
+   highlight; text fields still take the finger (and the system's keyboard) */
+body.android, body.android * {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.android input, body.android textarea {
+  touch-action: manipulation;
+  -webkit-user-select: text;
+  user-select: text;
+}

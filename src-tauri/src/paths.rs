@@ -17,6 +17,13 @@ fn ensure(p: PathBuf) -> PathBuf {
     p
 }
 
+/// Android: on the device's storage (see android.rs)
+#[cfg(target_os = "android")]
+pub fn content_root(app: &AppHandle) -> PathBuf {
+    if let Ok(p) = std::env::var("PS3XMB_CONTENT") { return ensure(PathBuf::from(p)); }
+    ensure(crate::android::content_root(app))
+}
+#[cfg(not(target_os = "android"))]
 pub fn content_root(_app: &AppHandle) -> PathBuf {
     if let Ok(p) = std::env::var("PS3XMB_CONTENT") {
         return ensure(PathBuf::from(p));

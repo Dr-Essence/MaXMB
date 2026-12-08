@@ -74,6 +74,9 @@ fn main_hwnd(app: &AppHandle) -> Option<isize> {
     let h = app.get_webview_window("main")?.hwnd().ok()?.0 as isize;
     (h != 0).then_some(h)
 }
+#[cfg(mobile)]
+fn front_now(_app: &AppHandle) {}
+#[cfg(desktop)]
 fn front_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         if w.is_minimized().unwrap_or(false) { let _ = w.unminimize(); }
@@ -240,7 +243,10 @@ pub fn window_focused(app: &AppHandle) {
     // (only a page this watch hid: the window getting the focus before the game
     // took the front is the game still starting, not the user coming back)
     if !in_game() || !PAGE_HIDDEN.swap(false, Ordering::SeqCst) { return; }
+    #[cfg(desktop)]
     if let Some(v) = app.get_webview("main") { let _ = v.show(); let _ = v.set_focus(); }
+    #[cfg(mobile)]
+    let _ = app;
 }
 /// The page was hidden for the running game (see `watch_game`).
 static PAGE_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -275,6 +281,9 @@ pub fn repair_window(app: &AppHandle) {
         repair_now(&app, false);
     });
 }
+#[cfg(mobile)]
+fn repair_now(_app: &AppHandle, _log: bool) {}
+#[cfg(desktop)]
 fn repair_now(app: &AppHandle, log: bool) {
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {

@@ -1,5 +1,5 @@
 // XMB: browser (the Xmb class's methods, from xmb.js; put on its prototype there)
-import { Input, assetUrl, bumpAsset, call } from "./api.js";
+import { IS_ANDROID, Input, assetUrl, bumpAsset, call } from "./api.js";
 import { OnScreenKeyboard, VIRTUAL_KB } from "./ui.js";
 import { scanMarquees } from "./marquee.js";
 import { winPath } from "./xmb-shared.js";
@@ -13,6 +13,8 @@ export const BrowserMethods = {
   async _openInternet(mode, url = null) {
     // one browser at a time; ignore repeat presses while one is starting
     if (this._browserActive || this._browserBusy) return;
+    // Android: the device's own browser (no LibreWolf there)
+    if (IS_ANDROID) { this._openInternetAndroid(mode, url); return; }
     this._browserBusy = true;
     this.audio.play("enter", 0.6);
     let status = null;
@@ -46,6 +48,25 @@ export const BrowserMethods = {
     }
     if (mode === "url") { this._browserStart("url", url); return; }   // (YouTube)
     this._browserStart("browser", null);       // your home page
+  },
+
+  _openInternetAndroid(mode, url) {
+    this.audio.play("enter", 0.6);
+    const go = (u) => call("open_external", { target: u }).catch(() => this.audio.play("error", 0.4));
+    if (mode === "search") {
+      const done = () => { this.overlay = null; this._render(); this._onSelect(); };
+      this.overlay = this.textForm;
+      this.textForm.open(
+        { title: "Internet Search", fields: [{ key: "q", label: "Search" }], submit: "Search" },
+        (out) => {
+          this.textForm.close(); done();
+          const q = (out.q || "").trim();
+          if (q) go("https://www.google.com/search?q=" + encodeURIComponent(q));
+        },
+        () => { this.textForm.close(); done(); });
+      return;
+    }
+    go(mode === "url" && url ? url : "https://www.google.com/");
   },
 
   // The page panel, as on the real PS3 browser (1920x1080 capture): x 412-1505,

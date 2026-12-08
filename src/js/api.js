@@ -238,6 +238,8 @@ export async function call(cmd, args = {}) {
 
 // Tracks the most recent input source so text entry can switch to the
 // on-screen keyboard when a controller is being used.
+// Running on Android (a phone, a tablet, a TV box): touch, the system's Back, no Windows-only parts
+export const IS_ANDROID = /Android/i.test(navigator.userAgent || "");
 export const Input = { lastKind: "keyboard",
   // buttons held right now (gamepad + keyboard), for hold-to-repeat actions
   held: { l2: false, r2: false, enter: false } };

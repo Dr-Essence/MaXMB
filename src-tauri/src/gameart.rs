@@ -481,6 +481,7 @@ pub struct ScrapeResult {
     pub message: String,
 }
 
+#[cfg(not(target_os = "android"))]
 fn curl() -> Command {
     let mut c = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     #[cfg(windows)]
@@ -491,6 +492,17 @@ fn curl() -> Command {
     c.args(["-sSfL", "-A", "MaXMB/1.0"]);
     c
 }
+#[cfg(target_os = "android")]
+fn get(url: &str, headers: &[String]) -> Option<serde_json::Value> {
+    let (status, _, body) = crate::net::native::http("GET", url, headers, None, 25, 64_000_000)?;
+    if !(200..300).contains(&status) { return None; }
+    serde_json::from_slice(&body).ok()
+}
+#[cfg(target_os = "android")]
+fn download(url: &str, to: &Path, headers: &[String]) -> bool { crate::net::native::download(url, to, headers, 180, 200_000_000) }
+#[cfg(target_os = "android")]
+pub fn online() -> bool { crate::net::native::http("GET", "https://www.steamgriddb.com/", &[], None, 6, 1).map(|r| (200..400).contains(&r.0)).unwrap_or(false) }
+#[cfg(not(target_os = "android"))]
 fn get(url: &str, headers: &[String]) -> Option<serde_json::Value> {
     let mut c = curl();
     c.args(["--max-time", "25"]);
@@ -499,6 +511,7 @@ fn get(url: &str, headers: &[String]) -> Option<serde_json::Value> {
     if !out.status.success() { return None; }
     serde_json::from_slice(&out.stdout).ok()
 }
+#[cfg(not(target_os = "android"))]
 fn download(url: &str, to: &Path, headers: &[String]) -> bool {
     let mut c = curl();
     c.args(["--max-time", "180", "--max-filesize", "200000000", "-o"]).arg(to);
@@ -506,6 +519,7 @@ fn download(url: &str, to: &Path, headers: &[String]) -> bool {
     matches!(c.arg(url).status(), Ok(s) if s.success()) && fs::metadata(to).map(|m| m.len() > 0).unwrap_or(false)
 }
 /// Is the internet there? (one quick request)
+#[cfg(not(target_os = "android"))]
 pub fn online() -> bool {
     let mut c = curl();
     c.args(["--max-time", "6", "-o"]).arg(if cfg!(windows) { "NUL" } else { "/dev/null" }).arg("https://www.steamgriddb.com/");
@@ -658,6 +672,13 @@ fn rawg(term: &str, key: &str, f: &mut Found) {
 }
 
 /// A picture's size from the first bytes of the file online (no full download).
+#[cfg(target_os = "android")]
+fn probe_size(url: &str) -> Option<(u64, u64)> {
+    let (_, _, body) = crate::net::native::http("GET", url, &["Range: bytes=0-262143".into()], None, 20, 262_144)?;
+    let sz = imagesize::blob_size(&body).ok()?;
+    Some((sz.width as u64, sz.height as u64))
+}
+#[cfg(not(target_os = "android"))]
 fn probe_size(url: &str) -> Option<(u64, u64)> {
     let mut c = curl();
     c.args(["--max-time", "20", "-r", "0-262143"]);

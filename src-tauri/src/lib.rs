@@ -1,5 +1,8 @@
 //! MaXMB — backend entry point and command surface.
 
+// (Android: the Windows-only parts are left unused there)
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
 #[macro_use]
 mod log;
 mod audio;
@@ -39,6 +42,8 @@ mod trophies;
 mod trophypop;
 mod steamfriends;
 mod cachesweep;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
@@ -52,6 +57,7 @@ use models::{
     Game, LaunchResult, MediaItem, PsnAccount, PsnFile, Settings, User, UsersFile,
 };
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
 use tauri_plugin_autostart::ManagerExt;
 
 // ----------------------------- PSN avatars --------------------------------
@@ -100,6 +106,9 @@ fn scan_library(app: AppHandle) -> Vec<Game> {
     if sync_due("ps3") {
         gamesrc::fill_ps3_folders(&paths::games_dir(&app), &paths::game_sources_file(&app), audio::ffmpeg_path(&app).as_deref());
     }
+    // (Android: the installed games -- or apps -- get their folders)
+    #[cfg(target_os = "android")]
+    if android::mode_changed(&s) || sync_due("android") { android::sync_apps(&app); }
     // shortcuts put loose into the Games folder get their own folder
     library::wrap_loose_shortcuts(&paths::games_dir(&app));
     library::scan(&s.library_paths, Some(&paths::shortcut_icons_dir(&app)))
@@ -381,6 +390,10 @@ fn game_sources_added(app: AppHandle, source: String) -> usize {
 }
 
 /// Native folder picker; None when cancelled.
+#[cfg(target_os = "android")]
+#[tauri::command(async)]
+fn pick_folder(app: AppHandle, title: String) -> Option<String> { let _ = title; android::pick_folder(&app) }
+#[cfg(not(target_os = "android"))]
 #[tauri::command(async)]
 fn pick_folder(app: AppHandle, title: String) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -426,6 +439,12 @@ fn section_sources_remove(app: AppHandle, source: String, dest: String) -> usize
 #[tauri::command]
 fn ps3_file(app: AppHandle, name: String) -> Option<String> {
     let mut dirs = Vec::new();
+    // (Android: the built-in ones copied out of the package, or put in content/data/ps3 by hand)
+    #[cfg(target_os = "android")]
+    {
+        if let Some(b) = android::bundled_dir(&app) { dirs.push(b.join("resources").join("ps3")); }
+        dirs.push(paths::data_dir(&app).join("ps3"));
+    }
     if let Ok(res) = app.path().resource_dir() {
         dirs.push(res.join("resources").join("ps3"));
         dirs.push(res.join("ps3"));
@@ -558,6 +577,10 @@ fn list_fonts(app: AppHandle) -> Vec<String> {
 }
 
 /// Theme Settings > Font > Choose Font File…
+#[cfg(target_os = "android")]
+#[tauri::command(async)]
+fn pick_font(app: AppHandle) -> Option<String> { android::pick_file(&app, &["ttf".into(), "otf".into(), "woff".into(), "woff2".into()]) }
+#[cfg(not(target_os = "android"))]
 #[tauri::command(async)]
 fn pick_font(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -570,6 +593,10 @@ fn pick_font(app: AppHandle) -> Option<String> {
 }
 
 /// Any single file (Game Settings: icon, background, video, music).
+#[cfg(target_os = "android")]
+#[tauri::command(async)]
+fn pick_file(app: AppHandle, title: String, name: String, exts: Vec<String>) -> Option<String> { let _ = (title, name); android::pick_file(&app, &exts) }
+#[cfg(not(target_os = "android"))]
 #[tauri::command(async)]
 fn pick_file(app: AppHandle, title: String, name: String, exts: Vec<String>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -699,6 +726,13 @@ fn set_fullscreen(app: AppHandle, enable: bool) {
 /// (shrunk, keeping the ratio, if it doesn't fit the monitor) and centre it.
 #[tauri::command]
 fn set_window_resolution(app: AppHandle, width: u32, height: u32) -> Result<(), String> {
+    window_resolution(app, width, height)
+}
+/// (Android: the app always fills the screen)
+#[cfg(mobile)]
+fn window_resolution(_app: AppHandle, _width: u32, _height: u32) -> Result<(), String> { Ok(()) }
+#[cfg(desktop)]
+fn window_resolution(app: AppHandle, width: u32, height: u32) -> Result<(), String> {
     let w = app.get_webview_window("main").ok_or("no window")?;
     if w.is_fullscreen().unwrap_or(false) || width == 0 || height == 0 { return Ok(()); }
     let (mut tw, mut th) = (width as f64, height as f64);
@@ -964,6 +998,9 @@ pub(crate) fn current_settings(app: &AppHandle) -> Settings {
 
 /// Start at Windows Startup: a Task Scheduler task on Windows (bootstart.rs;
 /// the older Run-key entry is taken away), the usual autostart elsewhere.
+#[cfg(mobile)]
+fn apply_autostart(_app: &AppHandle, _enable: bool) {}
+#[cfg(desktop)]
 fn apply_autostart(app: &AppHandle, enable: bool) {
     let mgr = app.autolaunch();
     #[cfg(windows)]
@@ -975,6 +1012,10 @@ fn apply_autostart(app: &AppHandle, enable: bool) {
     { let _ = if enable { mgr.enable() } else { mgr.disable() }; }
 }
 
+/// (Android: always full screen, the activity hides the system bars itself)
+#[cfg(mobile)]
+pub(crate) fn apply_fullscreen(_app: &AppHandle, _enable: bool) {}
+#[cfg(desktop)]
 pub(crate) fn apply_fullscreen(app: &AppHandle, enable: bool) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_fullscreen(enable);
@@ -1005,6 +1046,19 @@ fn music_cover(path: String) -> Option<String> {
     Some(format!("data:{};base64,{}", mime, b64(&data)))
 }
 
+
+/// An address (or, on Android, an app: android-app://<package>) opened by the
+/// system with whatever handles it: the Internet Browser on Android.
+#[tauri::command(async)]
+fn open_external(target: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android::open(&target) }
+    #[cfg(not(target_os = "android"))]
+    {
+        let r = launcher::launch("", &target, &[]);
+        if r.ok { Ok(()) } else { Err(r.message) }
+    }
+}
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
@@ -1110,9 +1164,18 @@ fn maybe_cleanup_temp(app: &AppHandle) {
 // force-installed extensions, controller-as-mouse, a custom cursor and an
 // on-screen keyboard. (See that module.)
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// The app's window and its page (at the start, and again when the page has
 /// to be made anew after a game; see focus.rs).
+/// Android: the one screen the activity shows (no size, frame or place to choose).
+#[cfg(mobile)]
+pub(crate) fn build_main_window(handle: &AppHandle) -> tauri::Result<()> {
+    tauri::WebviewWindowBuilder::new(handle, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title("MaXMB")
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .build()?;
+    Ok(())
+}
+#[cfg(desktop)]
 pub(crate) fn build_main_window(handle: &AppHandle) -> tauri::Result<()> {
     // The main window is created here (not in tauri.conf.json) so the
     // webview keeps its data in content/data/webview inside the app
@@ -1155,8 +1218,9 @@ pub fn webview_args(handle: &AppHandle) -> String {
     args
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // thumb://…/<path>: a picture's small copy for lists and grids (thumbs.rs),
         // made on its own thread so the page never waits on it
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
@@ -1176,12 +1240,20 @@ pub fn run() {
                 if let Ok(r) = res { responder.respond(r); }
             });
         })
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
-        ))
+        ));
+    // (Android: the native side -- installed apps, launching them, file pickers, storage)
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android::init());
+    builder
         .setup(|app| {
+            // (Android: the app's own temporary folder)
+            #[cfg(target_os = "android")]
+            android::set_temp_dir(app.handle());
             // the log (content\Logs\MaXMB.log), first of all
             log::init(app.handle());
             // (secrets written plain by an older version: sealed now, secret.rs)
@@ -1323,6 +1395,7 @@ pub fn run() {
             audio::decode_audio,
             app_info,
             quit_app,
+            open_external,
             quitkey::set_quit_key,
             clear_cache,
             browser::browser_status,

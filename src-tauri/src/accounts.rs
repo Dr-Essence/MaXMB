@@ -206,6 +206,11 @@ if(location.hostname==={h:?}&&location.pathname.indexOf({p:?})===0){{
 static LOGIN_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// A window on a store's page; `catch` reads the answer from an address
 /// the page goes to. None: closed, or nothing after `secs`.
+/// (Android: the app is a single screen, no sign-in windows can open beside it)
+#[cfg(mobile)]
+fn web_window(_app: &AppHandle, _url: &str, _title: &str, _visible: bool, _script: String, _secs: u64,
+              _catch: impl Fn(&str) -> Option<String> + Send + 'static) -> Option<String> { None }
+#[cfg(desktop)]
 fn web_window(app: &AppHandle, url: &str, title: &str, visible: bool, script: String, secs: u64,
               catch: impl Fn(&str) -> Option<String> + Send + 'static) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
@@ -249,6 +254,9 @@ fn store_domains(store: &str) -> &'static [&'static str] {
 /// The sign-in windows' cookies deleted: the stores' (`domains`), or every one
 /// (None: all their browsing data). A hidden window on the same data folder
 /// reaches them; not on the main thread (Windows' WebView2 would wait forever).
+#[cfg(mobile)]
+fn clear_login_cookies(_app: &AppHandle, _domains: Option<&[&str]>) {}
+#[cfg(desktop)]
 fn clear_login_cookies(app: &AppHandle, domains: Option<&[&str]>) {
     let label = format!("login{}", LOGIN_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let Ok(blank) = "about:blank".parse() else { return };

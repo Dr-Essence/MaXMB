@@ -34,6 +34,10 @@ flate2 = "1"
 zip = { version = "2", default-features = false, features = ["deflate-miniz"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 
+# Android: web requests made in the app itself (there is no curl there), with rustls
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+
 [profile.release]
 # (a part of the system failing -- the pop-up, a sync, a download -- ends only that part, written
 # to the log; MaXMB stays open)
