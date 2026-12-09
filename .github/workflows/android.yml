@@ -12,6 +12,7 @@ name: Android
 on:
   workflow_dispatch:
   push:
+    branches: ["ccr-15984dca-irwsg8"]
     tags: ["v*"]
 
 permissions:
@@ -74,13 +75,30 @@ jobs:
           mkdir -p out
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "out/MaXMB-android.apk"
 
+      # a small one too: 64-bit ARM only, without the PSN avatar pack (112 MB)
+      - name: Build the light APK
+        run: |
+          rm -rf src-tauri/gen/android/app/src/main/assets src-tauri/gen/android/app/build/outputs
+          rm -f src-tauri/gen/android/app/src/main/jniLibs/*/*.so
+          npx tauri android build --apk --target aarch64 --config '{"bundle":{"resources":{"../content/Avatars":null}}}'
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "out/MaXMB-android-lite.apk"
+
       - uses: actions/upload-artifact@v4
         with:
           name: MaXMB-android
           path: out/MaXMB-android.apk
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaXMB-android-lite
+          path: out/MaXMB-android-lite.apk
+          compression-level: 0
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: out/MaXMB-android.apk
+          files: |
+            out/MaXMB-android.apk
+            out/MaXMB-android-lite.apk
